@@ -2,7 +2,9 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { once } = require('node:events');
 
-process.env.UPLOAD_SECRET = 'test-secret';
+const SECRET = 's'.repeat(32);
+
+process.env.UPLOAD_SECRET = SECRET;
 process.env.ADMIN_EMAILS = 'admin@example.test';
 process.env.TELEGRAM_BOT_TOKEN = 'test-token';
 process.env.TELEGRAM_ARCHIVE_CHAT_ID = '-1001';
@@ -77,14 +79,27 @@ test('who may call what', async (t) => {
   })).status;
 
   // 400: past the auth check, refused only for having no form body.
-  assert.strictEqual(await call('POST', '/upload', 'test-secret'), 400);
-  assert.strictEqual(await call('DELETE', '/photos/none', 'test-secret'), 401);
-  assert.strictEqual(await call('GET', '/photos/none/original', 'test-secret'), 401);
+  assert.strictEqual(await call('POST', '/upload', SECRET), 400);
+  assert.strictEqual(await call('DELETE', '/photos/none', SECRET), 401);
+  assert.strictEqual(await call('GET', '/photos/none/original', SECRET), 401);
   assert.strictEqual(await call('DELETE', '/photos/none', 'admin'), 404);
   assert.strictEqual(await call('GET', '/photos/none/original', 'admin'), 404);
   assert.strictEqual(await call('DELETE', '/photos/none', 'revoked'), 401);
 
-  for (let i = 0; i < 20; i += 1) assert.strictEqual(await call('POST', '/upload', 'guess'), 401);
-  assert.strictEqual(await call('POST', '/upload', 'test-secret'), 401);
-  assert.strictEqual(await call('POST', '/upload', 'admin'), 400);
+  // Wrong guesses never lock out the right secret.
+  for (let i = 0; i < 25; i += 1) assert.strictEqual(await call('POST', '/upload', 'guess'), 401);
+  assert.strictEqual(await call('POST', '/upload', SECRET), 400);
+});
+
+test('a secret under 32 characters is ignored', async (t) => {
+  const short = SECRET.slice(1);
+  process.env.UPLOAD_SECRET = short;
+  delete require.cache[require.resolve('../src/upload-server')];
+  const server = require('../src/upload-server').startUploadServer(0);
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/upload`, {
+    method: 'POST', headers: { authorization: `Bearer ${short}` },
+  });
+  assert.strictEqual(res.status, 401);
 });

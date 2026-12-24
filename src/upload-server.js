@@ -15,7 +15,14 @@ const Busboy = require('busboy');
 const photoService = require('./photo-service');
 const telegramArchive = require('./telegram-archive');
 
-const UPLOAD_SECRET = process.env.UPLOAD_SECRET || '';
+// Too long to guess, so wrong tokens need no lockout (which anyone could trigger
+// to block the upload page). A shorter secret is ignored.
+const MIN_SECRET_CHARS = 32;
+const configuredSecret = process.env.UPLOAD_SECRET || '';
+const UPLOAD_SECRET = configuredSecret.length >= MIN_SECRET_CHARS ? configuredSecret : '';
+if (configuredSecret && !UPLOAD_SECRET) {
+  console.warn(`⚠️ UPLOAD_SECRET is ignored: it needs at least ${MIN_SECRET_CHARS} characters. The upload page can't upload until it is replaced.`);
+}
 
 // ─── Web Upload: HTML page ────────────────────────────────────────────────────
 function getUploadHTML() {
@@ -319,16 +326,6 @@ function secretMatches(provided) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-// Guessing brake: after this many refused tokens in a minute the secret stops
-// working until the minute is over. Dashboard sign-ins are never held back.
-const MAX_REFUSED_PER_MINUTE = 20;
-let refused = { count: 0, since: 0 };
-
-function secretLocked() {
-  if (Date.now() - refused.since >= 60 * 1000) refused = { count: 0, since: Date.now() };
-  return refused.count >= MAX_REFUSED_PER_MINUTE;
-}
-
 // The allowlist is cached for a minute so a flood of (valid-looking) tokens
 // can't turn into a Firestore read per request.
 const ALLOWLIST_TTL_MS = 60 * 1000;
@@ -355,7 +352,7 @@ async function authorize(req, { allowSecret = false } = {}) {
   const header = req.headers['authorization'] || '';
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
   if (!token || token.length > 4096) return null;
-  if (allowSecret && !secretLocked() && secretMatches(token)) return { via: 'secret' };
+  if (allowSecret && secretMatches(token)) return { via: 'secret' };
 
   // Each refusal logs why (never the token), so a 401 can be traced in the
   // service logs.
@@ -364,7 +361,6 @@ async function authorize(req, { allowSecret = false } = {}) {
     // true: also refuse revoked sessions and disabled accounts.
     decoded = await photoService.auth.verifyIdToken(token, true);
   } catch (err) {
-    if (allowSecret) refused.count += 1;
     console.warn(`🔒 Auth refused: ID token not accepted (${err.code || 'error'}: ${err.message})`);
     return null;
   }
