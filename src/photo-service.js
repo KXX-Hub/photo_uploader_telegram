@@ -83,13 +83,13 @@ function userError(message, statusCode = 400) {
   return err;
 }
 
-// Coordinates are stored at ~100 m precision (3 decimals): photo documents are
+// Coordinates are stored at ~1 km precision (2 decimals): photo documents are
 // publicly readable, and an exact position could reveal a home address.
 function coarseGps(lat, lon) {
   const la = Number(lat);
   const lo = Number(lon);
   if (!Number.isFinite(la) || !Number.isFinite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180) return null;
-  return { latitude: Math.round(la * 1000) / 1000, longitude: Math.round(lo * 1000) / 1000 };
+  return { latitude: Math.round(la * 100) / 100, longitude: Math.round(lo * 100) / 100 };
 }
 
 // Largest image any item in a HEIF container declares: every image item
@@ -658,6 +658,7 @@ module.exports = {
   deletePhoto,
   linkOriginal,
   getOriginal,
+  coarseGps,
   auth: getAuth(),
   db
 };
