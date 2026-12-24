@@ -17,7 +17,12 @@ const ref = (path) => ({
 });
 const db = {
   settings() {},
-  collection: (name) => ({ doc: (id) => ref(`${name}/${id}`) }),
+  collection: (name) => ({
+    doc: (id) => ref(`${name}/${id}`),
+    get: async () => ({
+      docs: Object.keys(store).filter((path) => path.startsWith(`${name}/`)).map((path) => ({ ref: ref(path), data: () => store[path] })),
+    }),
+  }),
   batch() {
     const steps = [];
     return {
@@ -68,6 +73,19 @@ test('deleting a photo removes its original, old document layout included', asyn
   await service.deletePhoto('old');
   assert.deepStrictEqual(removed, [7, 8]);
   assert.deepStrictEqual(store, {});
+});
+
+test('stored coordinates are rounded to about 1 km, only when asked to write', async () => {
+  const { coarsenAll } = require('../scripts_coarsen_gps');
+  store['photos/fine'] = { gps: { latitude: 25.034, longitude: -121.565 } };
+  store['photos/coarse'] = { gps: { latitude: 25.03, longitude: 121.5 } };
+  store['photos/none'] = {};
+  assert.deepStrictEqual(await coarsenAll({ write: false }), { photos: 3, changed: 1 });
+  assert.strictEqual(store['photos/fine'].gps.latitude, 25.034);
+  await coarsenAll({ write: true });
+  assert.deepStrictEqual(store['photos/fine'].gps, { latitude: 25.03, longitude: -121.56 });
+  assert.deepStrictEqual(await coarsenAll({ write: true }), { photos: 3, changed: 0 });
+  Object.keys(store).forEach((path) => delete store[path]);
 });
 
 test('who may call what', async (t) => {
