@@ -42,7 +42,7 @@ npm start
    - R2: `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_PUBLIC_URL`
      (optional `R2_OBJECT_PREFIX`, `R2_ORIGINALS_PREFIX`, `R2_THUMBNAILS_PREFIX`)
    - Access: allowed Google accounts come from Firestore `settings/dashboard_auth`;
-     optional `ADMIN_EMAILS`, `UPLOAD_SECRET` (for the page at `GET /`; upload only), `CORS_ORIGIN`
+     optional `ADMIN_EMAILS`, `UPLOAD_SECRET` (for the page at `GET /`; upload only, at least 32 characters), `CORS_ORIGIN`
    - Optional original archive: `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ARCHIVE_CHAT_ID`
      (see below). Without them the service runs without Telegram.
 3. Point the website at it: set `REACT_APP_UPLOAD_URL=https://<upload-service-domain>` in
