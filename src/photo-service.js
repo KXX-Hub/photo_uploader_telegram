@@ -585,6 +585,28 @@ async function processPhotoBuffer(buffer, fileName, mimeType, caption, exifOverr
   }
 }
 
+// Where an archived original lives in Telegram. Photo documents are publicly
+// readable, so the ids and link stay in this collection, which the Firestore
+// rules keep closed to every client; the photo itself gets only name and size.
+const originalRef = (photoId) => db.collection('photo_originals').doc(photoId);
+
+async function linkOriginal(photoId, archived) {
+  const batch = db.batch();
+  batch.set(originalRef(photoId), archived);
+  batch.update(db.collection('photos').doc(photoId), {
+    original: { fileName: archived.fileName, size: archived.size }
+  });
+  await batch.commit();
+}
+
+// Photos archived before photo_originals existed still hold it all themselves.
+async function getOriginal(photoId) {
+  const snap = await originalRef(photoId).get();
+  if (snap.exists) return snap.data();
+  const photo = await db.collection('photos').doc(photoId).get();
+  return photo.exists ? photo.data().original : null;
+}
+
 // Delete a photo everywhere: both R2 objects, the archived original in
 // Telegram, then the Firestore document. An original Telegram won't delete
 // stays in the channel, and its link is returned so it can be removed there.
@@ -614,15 +636,19 @@ async function deletePhoto(photoId) {
   await Promise.all(keys.map((Key) => r2Client.send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key }))));
 
   let originalLeft = null;
-  if (data.original?.provider === 'telegram') {
-    const deleted = await telegramArchive.deleteArchived(data.original).catch((err) => {
+  const original = await getOriginal(photoId);
+  if (original?.provider === 'telegram') {
+    const deleted = await telegramArchive.deleteArchived(original).catch((err) => {
       console.error(`❌ Original of ${photoId} not deleted from Telegram:`, err.message);
       return false;
     });
-    if (!deleted) originalLeft = data.original.link || '';
+    if (!deleted) originalLeft = original.link || '';
   }
 
-  await ref.delete();
+  const batch = db.batch();
+  batch.delete(originalRef(photoId));
+  batch.delete(ref);
+  await batch.commit();
   console.log(`🗑️ Deleted photo ${photoId} (R2 objects: ${keys.join(', ') || 'none'})`);
   return { id: photoId, deletedObjects: keys, ...(originalLeft !== null ? { originalLeft } : {}) };
 }
@@ -630,6 +656,8 @@ async function deletePhoto(photoId) {
 module.exports = {
   processPhotoBuffer,
   deletePhoto,
+  linkOriginal,
+  getOriginal,
   auth: getAuth(),
   db
 };

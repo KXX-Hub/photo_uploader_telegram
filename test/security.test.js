@@ -1,0 +1,90 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const { once } = require('node:events');
+
+process.env.UPLOAD_SECRET = 'test-secret';
+process.env.ADMIN_EMAILS = 'admin@example.test';
+process.env.TELEGRAM_BOT_TOKEN = 'test-token';
+process.env.TELEGRAM_ARCHIVE_CHAT_ID = '-1001';
+
+// In-memory Firestore: just what photo-service uses.
+const store = {};
+const ref = (path) => ({
+  path,
+  get: async () => ({ exists: path in store, data: () => store[path] }),
+});
+const db = {
+  settings() {},
+  collection: (name) => ({ doc: (id) => ref(`${name}/${id}`) }),
+  batch() {
+    const steps = [];
+    return {
+      set: (r, data) => steps.push(() => { store[r.path] = data; }),
+      update: (r, data) => steps.push(() => { Object.assign(store[r.path], data); }),
+      delete: (r) => steps.push(() => { delete store[r.path]; }),
+      commit: async () => steps.forEach((step) => step()),
+    };
+  },
+};
+const auth = {
+  verifyIdToken: async (token, checkRevoked) => {
+    if (token === 'revoked' && checkRevoked) throw new Error('revoked');
+    if (token !== 'admin' && token !== 'revoked') throw new Error('invalid');
+    return { email: 'admin@example.test', email_verified: true };
+  },
+};
+const stub = (name, exports) => {
+  const id = require.resolve(name);
+  require.cache[id] = { id, filename: id, loaded: true, exports };
+};
+stub('firebase-admin/app', { getApps: () => [{}], initializeApp() {}, cert() {} });
+stub('firebase-admin/firestore', { getFirestore: () => db, FieldValue: {} });
+stub('firebase-admin/auth', { getAuth: () => auth });
+
+const archive = require('../src/telegram-archive');
+const removed = [];
+archive.deleteArchived = async (original) => removed.push(original.messageId);
+
+const service = require('../src/photo-service');
+const { startUploadServer } = require('../src/upload-server');
+
+const archived = {
+  provider: 'telegram', chatId: '-1001', messageId: 7, link: 'https://t.me/c/1/7',
+  fileId: 'f', fileUniqueId: 'u', fileName: 'a.jpg', mimeType: 'image/jpeg', size: 5,
+};
+
+test('the public photo document gets only the name and size of its original', async () => {
+  store['photos/p1'] = { url: 'x' };
+  await service.linkOriginal('p1', archived);
+  assert.deepStrictEqual(store['photos/p1'].original, { fileName: 'a.jpg', size: 5 });
+  assert.deepStrictEqual(await service.getOriginal('p1'), archived);
+});
+
+test('deleting a photo removes its original, old document layout included', async () => {
+  store['photos/old'] = { original: { ...archived, messageId: 8 } };
+  await service.deletePhoto('p1');
+  await service.deletePhoto('old');
+  assert.deepStrictEqual(removed, [7, 8]);
+  assert.deepStrictEqual(store, {});
+});
+
+test('who may call what', async (t) => {
+  const server = startUploadServer(0);
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const call = async (method, path, token) => (await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
+    method, headers: { authorization: `Bearer ${token}` },
+  })).status;
+
+  // 400: past the auth check, refused only for having no form body.
+  assert.strictEqual(await call('POST', '/upload', 'test-secret'), 400);
+  assert.strictEqual(await call('DELETE', '/photos/none', 'test-secret'), 401);
+  assert.strictEqual(await call('GET', '/photos/none/original', 'test-secret'), 401);
+  assert.strictEqual(await call('DELETE', '/photos/none', 'admin'), 404);
+  assert.strictEqual(await call('GET', '/photos/none/original', 'admin'), 404);
+  assert.strictEqual(await call('DELETE', '/photos/none', 'revoked'), 401);
+
+  for (let i = 0; i < 20; i += 1) assert.strictEqual(await call('POST', '/upload', 'guess'), 401);
+  assert.strictEqual(await call('POST', '/upload', 'test-secret'), 401);
+  assert.strictEqual(await call('POST', '/upload', 'admin'), 400);
+});

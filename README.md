@@ -42,7 +42,7 @@ npm start
    - R2: `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_PUBLIC_URL`
      (optional `R2_OBJECT_PREFIX`, `R2_ORIGINALS_PREFIX`, `R2_THUMBNAILS_PREFIX`)
    - Access: allowed Google accounts come from Firestore `settings/dashboard_auth`;
-     optional `ADMIN_EMAILS`, `UPLOAD_SECRET` (for the page at `GET /`), `CORS_ORIGIN`
+     optional `ADMIN_EMAILS`, `UPLOAD_SECRET` (for the page at `GET /`; upload only), `CORS_ORIGIN`
    - Optional original archive: `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ARCHIVE_CHAT_ID`
      (see below). Without them the service runs without Telegram.
 3. Point the website at it: set `REACT_APP_UPLOAD_URL=https://<upload-service-domain>` in
@@ -62,8 +62,9 @@ Telegram channel. Nobody chats with the bot; it's only the key for the API.
    `-1001234567890`.
 4. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ARCHIVE_CHAT_ID` on the upload service.
 
-Each web upload is then posted to the channel, and its photo document gets an
-`original` field (message id, file id, name, size, link). The dashboard can
+Each web upload is then posted to the channel. Its public photo document gets an
+`original` field with only the name and size; the message id, file id and link go
+to `photo_originals/<photo id>`, which clients can't read. The dashboard can
 download originals up to 20 MB (`GET /photos/:id/original`); bigger ones open
 in Telegram, since bots can't fetch files over 20 MB. Deleting a photo also
 deletes its original from the channel. Uploads are capped at 50 MB, Telegram's
