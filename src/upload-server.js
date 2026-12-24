@@ -302,7 +302,8 @@ function getUploadHTML() {
 }
 
 // ─── Auth ────────────────────────────────────────────────────────────────────
-// Accepts either the UPLOAD_SECRET (built-in upload page / scripts) or a Firebase
+// Accepts either the UPLOAD_SECRET (built-in upload page / scripts; it can only
+// upload, never delete or download originals) or a Firebase
 // ID token from the website dashboard whose email is on the dashboard allowlist
 // (Firestore settings/dashboard_auth, plus optional ADMIN_EMAILS env).
 // Fails closed: with no secret and no allowlist, nothing is authorized.
@@ -316,6 +317,16 @@ function secretMatches(provided) {
   const a = Buffer.from(provided);
   const b = Buffer.from(UPLOAD_SECRET);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// Guessing brake: after this many refused tokens in a minute the secret stops
+// working until the minute is over. Dashboard sign-ins are never held back.
+const MAX_REFUSED_PER_MINUTE = 20;
+let refused = { count: 0, since: 0 };
+
+function secretLocked() {
+  if (Date.now() - refused.since >= 60 * 1000) refused = { count: 0, since: Date.now() };
+  return refused.count >= MAX_REFUSED_PER_MINUTE;
 }
 
 // The allowlist is cached for a minute so a flood of (valid-looking) tokens
@@ -340,18 +351,20 @@ async function getAllowedEmails() {
   return allowed;
 }
 
-async function authorize(req) {
+async function authorize(req, { allowSecret = false } = {}) {
   const header = req.headers['authorization'] || '';
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
   if (!token || token.length > 4096) return null;
-  if (secretMatches(token)) return { via: 'secret' };
+  if (allowSecret && !secretLocked() && secretMatches(token)) return { via: 'secret' };
 
   // Each refusal logs why (never the token), so a 401 can be traced in the
   // service logs.
   let decoded;
   try {
-    decoded = await photoService.auth.verifyIdToken(token);
+    // true: also refuse revoked sessions and disabled accounts.
+    decoded = await photoService.auth.verifyIdToken(token, true);
   } catch (err) {
+    if (allowSecret) refused.count += 1;
     console.warn(`🔒 Auth refused: ID token not accepted (${err.code || 'error'}: ${err.message})`);
     return null;
   }
@@ -403,7 +416,7 @@ function archiveCaption(fileName, caption, exifOverrides) {
 }
 
 async function handleUpload(req, res) {
-  if (!(await authorize(req))) {
+  if (!(await authorize(req, { allowSecret: true }))) {
     refuse(req, res, 401, 'Unauthorized');
     return;
   }
@@ -488,7 +501,7 @@ async function handleUpload(req, res) {
       const archived = await archiving;
       if (archived) {
         try {
-          await photoService.db.collection('photos').doc(id).update({ original: archived });
+          await photoService.linkOriginal(id, archived);
           original = 'kept';
         } catch (err) {
           console.error('❌ Could not link the archived original:', err.message);
@@ -539,8 +552,7 @@ async function handleOriginalDownload(req, res, photoId) {
     refuse(req, res, 401, 'Unauthorized');
     return;
   }
-  const snap = await photoService.db.collection('photos').doc(photoId).get();
-  const original = snap.exists ? snap.data().original : null;
+  const original = await photoService.getOriginal(photoId);
   if (!original?.fileId) {
     sendJSON(res, 404, { error: 'No original was kept for this photo' });
     return;

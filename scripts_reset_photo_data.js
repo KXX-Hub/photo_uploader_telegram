@@ -67,8 +67,8 @@ async function deleteR2Objects(keys) {
   return deleted;
 }
 
-async function deleteFirestorePhotos() {
-  const snapshot = await db.collection('photos').get();
+async function deleteCollection(name) {
+  const snapshot = await db.collection(name).get();
   if (snapshot.empty) return 0;
 
   let deleted = 0;
@@ -90,7 +90,8 @@ async function deleteFirestorePhotos() {
 
   const [r2Keys, firestoreDeleted] = await Promise.all([
     listAllObjects(),
-    deleteFirestorePhotos(),
+    deleteCollection('photos'),
+    deleteCollection('photo_originals'),
   ]);
 
   const r2Deleted = await deleteR2Objects(r2Keys);
